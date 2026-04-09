@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { getUser, logout } from '../auth/authService'
+import { generateQRBase64 } from '../api/vpaService'
 import pnbLogo from '../assets/pnb-logo.png'
+import profileImage from '../assets/profile-image.png'
+import upiLogo from '../assets/upi.jpg'
 import '../css/Dashboard.css'
 import '../css/TransactionReports.css'
 import '../css/QRDetails.css'
@@ -71,6 +74,12 @@ function QRDetails() {
     const [generatedAmount, setGeneratedAmount] = useState(null)
     const [timeLeft, setTimeLeft] = useState(15)
     const [isPaymentSuccessModalOpen, setIsPaymentSuccessModalOpen] = useState(false)
+    const [staticQrBase64, setStaticQrBase64] = useState('')
+    const [dynamicQrBase64, setDynamicQrBase64] = useState('')
+    const [isGeneratingQr, setIsGeneratingQr] = useState(false)
+    const [vpaId, setVpaId] = useState('')
+    const [merchantName, setMerchantName] = useState('')
+    const [serialNumber, setSerialNumber] = useState('')
 
     const navigate = useNavigate()
 
@@ -81,6 +90,24 @@ function QRDetails() {
         } else {
             setUser(u)
         }
+
+        // Read pre-fetched data from sessionStorage
+        const storedVpa = sessionStorage.getItem('active_vpa') || ''
+        setVpaId(storedVpa)
+
+        const storedDetails = sessionStorage.getItem('device_details')
+        if (storedDetails) {
+            try {
+                const details = JSON.parse(storedDetails)
+                setMerchantName(details.merchant_name || '')
+                setSerialNumber(details.serial_number || '')
+            } catch (e) {
+                console.error('Error parsing device details', e)
+            }
+        }
+
+        const storedQr = sessionStorage.getItem('static_qr_base64') || ''
+        setStaticQrBase64(storedQr)
     }, [navigate])
 
     // Close dropdowns on outside click
@@ -120,8 +147,22 @@ function QRDetails() {
     )
 
     const handleGenerateQR = () => {
-        if (amountInput) {
-            setGeneratedAmount(amountInput)
+        if (amountInput && vpaId) {
+            setIsGeneratingQr(true)
+            setDynamicQrBase64('')
+            const qrString = `upi://pay?pa=${vpaId}&pn=${encodeURIComponent(merchantName)}&mc=5411&tid=${serialNumber}&am=${amountInput}`
+            generateQRBase64(qrString)
+                .then(qrRes => {
+                    setIsGeneratingQr(false)
+                    if (qrRes && qrRes.base64Image) {
+                        setDynamicQrBase64(qrRes.base64Image)
+                        setGeneratedAmount(amountInput)
+                    }
+                })
+                .catch(err => {
+                    setIsGeneratingQr(false)
+                    console.error('Error generating dynamic QR:', err)
+                })
         }
     }
 
@@ -130,16 +171,19 @@ function QRDetails() {
 
     const isDisplayVisible = qrType === 'Static' || (qrType === 'Dynamic' && generatedAmount)
 
-    const upiId = "9952785870m@pnb"
-    const merchantName = "MYMUBI FOOD COURT"
-    const baseUpiLink = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(merchantName)}`
-    
-    // Create valid UPI Link based on if amount is present
-    const upiLink = qrType === 'Dynamic' && generatedAmount 
-        ? `${baseUpiLink}&am=${generatedAmount}` 
-        : baseUpiLink
+    // Determine which base64 image to show
+    const currentQrBase64 = qrType === 'Static' ? staticQrBase64 : dynamicQrBase64
+    const qrImgSrc = currentQrBase64 ? `data:image/png;base64,${currentQrBase64}` : ''
 
-    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(upiLink)}&margin=10`
+    const handleDownloadQR = () => {
+        if (!qrImgSrc) return
+        const link = document.createElement('a')
+        link.href = qrImgSrc
+        link.download = `QR_${vpaId || 'code'}_${qrType}.png`
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+    }
 
     return (
         <div className="dashboard-wrapper">
@@ -158,6 +202,8 @@ function QRDetails() {
                                 if (item.label === 'Transaction Reports') navigate('/transaction-reports');
                                 else if (item.label === 'Dashboard') navigate('/dashboard');
                                 else if (item.label === 'QR Details') navigate('/qr-details');
+                                else if (item.label === 'Language Update') navigate('/language-update');
+                                else if (item.label === 'Help & Support') navigate('/help-support');
                             }}
                         >
                             <span className="sidebar-icon">{item.icon}</span>
@@ -183,7 +229,7 @@ function QRDetails() {
                         onClick={(e) => { e.stopPropagation(); setIsProfileDropdownOpen(!isProfileDropdownOpen); }}
                     >
                         <img
-                            src="https://avatar.iran.liara.run/public/boy"
+                            src={profileImage}
                             alt="Avatar"
                             className="user-img-avatar"
                         />
@@ -205,7 +251,7 @@ function QRDetails() {
                     <div className="qr-filter-card">
                         <div className="qr-filter-title">Select The Type of QR</div>
                         <div className="tr-radio-group">
-                            <label className="tr-radio-label" onClick={() => { setQrType('Static'); setGeneratedAmount(null); setAmountInput(''); setIsPaymentSuccessModalOpen(false); }}>
+                            <label className="tr-radio-label" onClick={() => { setQrType('Static'); setGeneratedAmount(null); setAmountInput(''); setDynamicQrBase64(''); setIsPaymentSuccessModalOpen(false); }}>
                                 <div className={`dropdown-radio ${qrType === 'Static' ? 'selected' : ''}`}>
                                     {qrType === 'Static' && <div className="dropdown-radio-inner" />}
                                 </div>
@@ -233,7 +279,9 @@ function QRDetails() {
                                             onChange={(e) => setAmountInput(e.target.value.replace(/[^0-9]/g, ''))}
                                         />
                                     </div>
-                                    <button className="qr-btn-generate" onClick={handleGenerateQR}>Generate QR</button>
+                                    <button className="qr-btn-generate" onClick={handleGenerateQR} disabled={isGeneratingQr}>
+                                        {isGeneratingQr ? 'Generating...' : 'Generate QR'}
+                                    </button>
                                 </div>
                             </div>
                         )}
@@ -243,45 +291,29 @@ function QRDetails() {
                     {isDisplayVisible && (
                         <div className="qr-display-wrapper">
                             <div className="qr-display-card">
-                                
-                                {qrType === 'Dynamic' && generatedAmount ? (
+
+                                {qrType === 'Dynamic' && generatedAmount && (
                                     <>
                                         <div className="qr-dynamic-amount-label">Amount to be Collected</div>
                                         <div className="qr-dynamic-amount-val">₹ {generatedAmount}</div>
                                     </>
+                                )}
+
+                                {qrImgSrc ? (
+                                    <img src={qrImgSrc} alt="UPI QR Code" className="qr-code-img" />
                                 ) : (
-                                    <>
-                                        <div className="qr-pnb-logo-wrapper">
-                                            <img src={pnbLogo} alt="PNB" />
-                                        </div>
-                                        <div className="qr-header-upi">UPI ID : {upiId}</div>
-                                    </>
+                                    <div className="qr-loading-placeholder">Loading QR...</div>
                                 )}
 
-                                <div className="qr-user-badge">
-                                    <img src="https://avatar.iran.liara.run/public/boy" alt="User" />
-                                    <span>{merchantName}</span>
-                                </div>
-
-                                <img src={qrUrl} alt="Valid UPI QR Code" className="qr-code-img" />
-
-                                <div className="qr-footer-upi">UPI ID : {upiId}</div>
-
-                                {qrType === 'Static' && (
-                                    <button className="qr-btn-download">Download QR Code</button>
-                                )}
+                                <button className="qr-btn-download" onClick={handleDownloadQR}>Download QR Code</button>
 
                                 {qrType === 'Dynamic' && generatedAmount && (
                                     <div className="qr-valid-till">Valid till {displayTime}</div>
                                 )}
 
                                 <div className="qr-powered-by">
-                                    <svg width="100" height="30" viewBox="0 0 100 30" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                        <text x="50" y="10" fontSize="8" fill="#888" textAnchor="middle" fontFamily="sans-serif">POWERED BY</text>
-                                        <text x="50" y="25" fontSize="16" fill="#333" textAnchor="middle" fontWeight="bold" fontFamily="sans-serif">UPI</text>
-                                        <path d="M70 12 L75 18 L70 24" stroke="#ff7e00" strokeWidth="2" fill="none" />
-                                        <path d="M75 12 L80 18 L75 24" stroke="#009e4f" strokeWidth="2" fill="none" />
-                                    </svg>
+                                    <span className="qr-powered-text">POWERED BY</span>
+                                    <img src={upiLogo} alt="UPI" className="qr-upi-logo" />
                                 </div>
                             </div>
                         </div>

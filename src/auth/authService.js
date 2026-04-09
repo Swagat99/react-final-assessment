@@ -81,6 +81,9 @@ export const handleCallback = async () => {
 
     sessionStorage.setItem('access_token', tokens.access_token)
     sessionStorage.setItem('id_token', tokens.id_token)
+    if (tokens.refresh_token) {
+        sessionStorage.setItem('refresh_token', tokens.refresh_token)
+    }
 
     const payload = tokens.id_token.split('.')[1]
     const user = JSON.parse(atob(payload))
@@ -97,4 +100,49 @@ export const getUser = () => {
 export const logout = () => {
     sessionStorage.clear()
     window.location.href = 'https://pnb-auth-stage.isupay.in/application/o/pnb/end-session/'
+}
+
+export const refreshTokens = async () => {
+    const refreshToken = sessionStorage.getItem('refresh_token')
+    if (!refreshToken) return null
+
+    try {
+        const response = await fetch(AUTH_CONFIG.token_endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+                grant_type: 'refresh_token',
+                client_id: AUTH_CONFIG.client_id,
+                refresh_token: refreshToken,
+            }),
+        })
+
+        const tokens = await response.json()
+        if (tokens.error) throw new Error(tokens.error_description || tokens.error)
+
+        sessionStorage.setItem('access_token', tokens.access_token)
+        sessionStorage.setItem('id_token', tokens.id_token)
+        if (tokens.refresh_token) {
+            sessionStorage.setItem('refresh_token', tokens.refresh_token)
+        }
+
+        const payload = tokens.id_token.split('.')[1]
+        const user = JSON.parse(atob(payload))
+        sessionStorage.setItem('user', JSON.stringify(user))
+
+        return tokens
+    } catch (err) {
+        console.error('Error refreshing token:', err)
+        // If refresh fails (e.g. expired refresh token), log out user
+        logout()
+    }
+}
+
+let refreshInterval = null
+export const startTokenRefresh = () => {
+    if (refreshInterval) clearInterval(refreshInterval)
+    // Run every 20 minutes (20 * 60 * 1000 = 1200000 ms)
+    refreshInterval = setInterval(() => {
+        refreshTokens()
+    }, 1200000)
 }

@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { getUser, logout } from '../auth/authService'
+import { fetchTransactionReports } from '../api/vpaService'
 import pnbLogo from '../assets/pnb-logo.png'
+import profileImage from '../assets/profile-image.png'
 import '../css/TransactionReports.css'
 import '../css/Dashboard.css'
+import '../css/LanguageUpdate.css' // reusing toast styles if needed
 
 const menuItems = [
     {
@@ -66,10 +69,70 @@ function TransactionReports() {
 
     // Filters logic
     const [selectedFilter, setSelectedFilter] = useState('Today')
-    const [monthlyOption, setMonthlyOption] = useState("Last 3 Month's Report")
+    const [monthlyOption, setMonthlyOption] = useState("Last Month's Report")
     const [isMonthlyDropdownOpen, setIsMonthlyDropdownOpen] = useState(false)
+    const [startDate, setStartDate] = useState('')
+    const [endDate, setEndDate] = useState('')
+
+    // Data state
+    const [reportsData, setReportsData] = useState([])
+    const [isLoading, setIsLoading] = useState(false)
+    const [totalAmount, setTotalAmount] = useState(0)
+    const [totalRows, setTotalRows] = useState(0)
+    const [vpaId, setVpaId] = useState('')
+
+    // Pagination/Search state
+    const [rowsPerPage, setRowsPerPage] = useState(10)
+    const [currentPage, setCurrentPage] = useState(1)
+    const [gotoPageValue, setGotoPageValue] = useState('')
+    const [searchTerm, setSearchTerm] = useState('')
 
     const navigate = useNavigate()
+
+    const formatDate = (date) => {
+        const d = new Date(date)
+        const day = String(d.getDate()).padStart(2, '0')
+        const month = String(d.getMonth() + 1).padStart(2, '0')
+        const year = d.getFullYear()
+        return `${day}/${month}/${year}`
+    }
+
+    const getYesterday = () => {
+        const d = new Date()
+        d.setDate(d.getDate() - 1)
+        return d
+    }
+
+    const toInputFormat = (date) => {
+        const d = new Date(date)
+        const day = String(d.getDate()).padStart(2, '0')
+        const month = String(d.getMonth() + 1).padStart(2, '0')
+        const year = d.getFullYear()
+        return `${year}-${month}-${day}`
+    }
+
+    const getMonthsAgo = (n) => {
+        const d = new Date()
+        d.setMonth(d.getMonth() - n)
+        return d
+    }
+
+    const formatDateTime = (dtStr) => {
+        if (!dtStr) return ''
+        try {
+            const date = new Date(dtStr.replace(' ', 'T'))
+            return date.toLocaleString('en-GB', {
+                day: '2-digit',
+                month: '2-digit',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true
+            }).toUpperCase().replace(',', '')
+        } catch (e) {
+            return dtStr
+        }
+    }
 
     useEffect(() => {
         const u = getUser()
@@ -78,7 +141,98 @@ function TransactionReports() {
         } else {
             setUser(u)
         }
+
+        const storedVpa = sessionStorage.getItem('active_vpa')
+        if (storedVpa) {
+            setVpaId(storedVpa)
+            // Initial fetch for "Today"
+            const todayStr = formatDate(new Date())
+            handleFetchReports(todayStr, todayStr, storedVpa)
+        }
     }, [navigate])
+
+    const handleFetchReports = (sDate, eDate, vpa) => {
+        setIsLoading(true)
+        setReportsData([])
+        fetchTransactionReports(sDate, eDate, vpa || vpaId)
+            .then(res => {
+                if (res && res.data) {
+                    setReportsData(res.data || [])
+                    setTotalAmount(res.total_amount || 0)
+                    setTotalRows(res.row_count || 0)
+                }
+                setIsLoading(false)
+            })
+            .catch(err => {
+                console.error("Error fetching reports:", err)
+                setIsLoading(false)
+            })
+    }
+
+    const handleSubmitFilter = () => {
+        let sDate = ''
+        let eDate = ''
+
+        if (selectedFilter === 'Today') {
+            sDate = eDate = formatDate(new Date())
+        } else if (selectedFilter === 'Monthly') {
+            const yesterday = formatDate(getYesterday())
+            eDate = yesterday
+            if (monthlyOption === "Last Month's Report") sDate = formatDate(getMonthsAgo(1))
+            else if (monthlyOption === "Last 3 month's Report") sDate = formatDate(getMonthsAgo(3))
+            else if (monthlyOption === "Last 6 month's Report") sDate = formatDate(getMonthsAgo(6))
+            else if (monthlyOption === "Last 12 month's Report") sDate = formatDate(getMonthsAgo(12))
+        } else if (selectedFilter === 'Custom Range') {
+            sDate = startDate
+            eDate = endDate
+        }
+
+        if (sDate && eDate) {
+            handleFetchReports(sDate, eDate)
+            setCurrentPage(1)
+        }
+    }
+
+    // Logic for Today filter click
+    useEffect(() => {
+        if (selectedFilter === 'Today' && vpaId) {
+            const todayStr = formatDate(new Date())
+            handleFetchReports(todayStr, todayStr)
+            setCurrentPage(1)
+        }
+    }, [selectedFilter])
+
+    // Pagination Logic
+    const filteredData = reportsData.filter(item => 
+        (item.Transaction_Id?.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (item.RRN?.toLowerCase().includes(searchTerm.toLowerCase()))
+    )
+
+    const totalPages = Math.ceil(filteredData.length / rowsPerPage) || 1
+    const pagedData = filteredData.slice((currentPage - 1) * rowsPerPage, currentPage * rowsPerPage)
+
+    const handleGotoPage = () => {
+        const p = parseInt(gotoPageValue)
+        if (p >= 1 && p <= totalPages) {
+            setCurrentPage(p)
+        }
+    }
+
+    const renderPageNumbers = () => {
+        const pages = []
+        if (totalPages <= 7) {
+            for (let i = 1; i <= totalPages; i++) pages.push(i)
+        } else {
+            pages.push(1)
+            if (currentPage > 3) pages.push('...')
+            const start = Math.max(2, currentPage - 1)
+            const end = Math.min(totalPages - 1, currentPage + 1)
+            for (let i = start; i <= end; i++) pages.push(i)
+            if (currentPage < totalPages - 2) pages.push('...')
+            pages.push(totalPages)
+        }
+        return pages
+    }
 
     // Close dropdowns on outside click
     useEffect(() => {
@@ -113,6 +267,8 @@ function TransactionReports() {
                                 if (item.label === 'Transaction Reports') navigate('/transaction-reports');
                                 else if (item.label === 'Dashboard') navigate('/dashboard');
                                 else if (item.label === 'QR Details') navigate('/qr-details');
+                                else if (item.label === 'Language Update') navigate('/language-update');
+                                else if (item.label === 'Help & Support') navigate('/help-support');
                             }}
                         >
                             <span className="sidebar-icon">{item.icon}</span>
@@ -138,7 +294,7 @@ function TransactionReports() {
                         onClick={(e) => { e.stopPropagation(); setIsProfileDropdownOpen(!isProfileDropdownOpen); }}
                     >
                         <img
-                            src="https://avatar.iran.liara.run/public/boy"
+                            src={profileImage}
                             alt="Avatar"
                             className="user-img-avatar"
                         />
@@ -203,7 +359,7 @@ function TransactionReports() {
                                         )}
                                     </div>
                                 </div>
-                                <button className="tr-submit-btn">Submit</button>
+                                <button className="tr-submit-btn" onClick={handleSubmitFilter}>Submit</button>
                             </div>
                         )}
 
@@ -212,18 +368,26 @@ function TransactionReports() {
                                 <div className="tr-sub-field">
                                     <label>Start Date</label>
                                     <div className="tr-date-input-wrapper">
-                                        <input type="text" placeholder="DD/MM/YYYY" className="tr-date-input" />
-                                        <svg className="calendar-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ccc" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                                        <input 
+                                            type="date" 
+                                            className="tr-date-input" 
+                                            max={toInputFormat(getYesterday())}
+                                            onChange={(e) => setStartDate(formatDate(new Date(e.target.value)))}
+                                        />
                                     </div>
                                 </div>
                                 <div className="tr-sub-field">
                                     <label>End Date</label>
                                     <div className="tr-date-input-wrapper">
-                                        <input type="text" placeholder="DD/MM/YYYY" className="tr-date-input" />
-                                        <svg className="calendar-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ccc" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                                        <input 
+                                            type="date" 
+                                            className="tr-date-input" 
+                                            max={toInputFormat(getYesterday())}
+                                            onChange={(e) => setEndDate(formatDate(new Date(e.target.value)))}
+                                        />
                                     </div>
                                 </div>
-                                <button className="tr-submit-btn">Submit</button>
+                                <button className="tr-submit-btn" onClick={handleSubmitFilter}>Submit</button>
                             </div>
                         )}
                     </div>
@@ -236,7 +400,13 @@ function TransactionReports() {
                                     <circle cx="11" cy="11" r="8"></circle>
                                     <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                                 </svg>
-                                <input type="text" placeholder="Search here..." className="tr-search-input" />
+                                <input 
+                                    type="text" 
+                                    placeholder="Search here..." 
+                                    className="tr-search-input" 
+                                    value={searchTerm}
+                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                />
                             </div>
                             <button className="tr-btn-download">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -261,37 +431,81 @@ function TransactionReports() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {[1, 2, 3, 4].map(num => (
-                                        <tr key={num}>
-                                            <td>{num}</td>
-                                            <td>703118109867</td>
-                                            <td>703118109867</td>
-                                            <td>10,000</td>
-                                            <td>24/02/2026, 12:23 PM</td>
-                                            <td><span className="status-badge success">Received</span></td>
-                                        </tr>
-                                    ))}
+                                    {isLoading ? (
+                                        <tr><td colSpan="6" style={{ textAlign: 'center', padding: '40px' }}>Loading transactions...</td></tr>
+                                    ) : pagedData.length > 0 ? (
+                                        pagedData.map((item, index) => (
+                                            <tr key={index}>
+                                                <td>{(currentPage - 1) * rowsPerPage + index + 1}</td>
+                                                <td>{item.Transaction_Id}</td>
+                                                <td>{item.RRN}</td>
+                                                <td>{item.Transaction_Amount.toLocaleString('en-IN')}</td>
+                                                <td>{formatDateTime(item["Date_&_Time"])}</td>
+                                                <td><span className="status-badge success">Received</span></td>
+                                            </tr>
+                                        ))
+                                    ) : (
+                                        <tr><td colSpan="6" style={{ textAlign: 'center', padding: '40px' }}>No reports found.</td></tr>
+                                    )}
                                 </tbody>
                             </table>
                         </div>
 
                         <div className="tr-pagination">
                             <div className="tr-page-left">
-                                <span>Row per page <select className="tr-page-select"><option>10</option></select></span>
-                                <span>Go to <input type="text" className="tr-goto-input" defaultValue="9" /></span>
+                                <span>Row per page 
+                                    <select 
+                                        className="tr-page-select" 
+                                        value={rowsPerPage}
+                                        onChange={(e) => { setRowsPerPage(parseInt(e.target.value)); setCurrentPage(1); }}
+                                    >
+                                        <option value="10">10</option>
+                                        <option value="20">20</option>
+                                        <option value="30">30</option>
+                                        <option value="50">50</option>
+                                    </select>
+                                </span>
+                                <span>Go to 
+                                    <input 
+                                        type="text" 
+                                        className="tr-goto-input" 
+                                        value={gotoPageValue}
+                                        onChange={(e) => setGotoPageValue(e.target.value.replace(/[^0-9]/g, ''))}
+                                        onBlur={handleGotoPage}
+                                        onKeyPress={(e) => e.key === 'Enter' && handleGotoPage()}
+                                    />
+                                </span>
                             </div>
                             <div className="tr-page-right">
-                                <button className="tr-page-btn">{'<'}</button>
-                                <button className="tr-page-btn">1</button>
-                                <span className="tr-page-dots">...</span>
-                                <button className="tr-page-btn">4</button>
-                                <button className="tr-page-btn">5</button>
-                                <button className="tr-page-btn active">6</button>
-                                <button className="tr-page-btn">7</button>
-                                <button className="tr-page-btn">8</button>
-                                <span className="tr-page-dots">...</span>
-                                <button className="tr-page-btn">50</button>
-                                <button className="tr-page-btn">{'>'}</button>
+                                <button 
+                                    className="tr-page-btn" 
+                                    disabled={currentPage === 1}
+                                    onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                                >
+                                    {'<'}
+                                </button>
+                                
+                                {renderPageNumbers().map((num, idx) => (
+                                    num === '...' ? (
+                                        <span key={`dots-${idx}`} className="tr-page-dots">...</span>
+                                    ) : (
+                                        <button 
+                                            key={`page-${num}`}
+                                            className={`tr-page-btn ${currentPage === num ? 'active' : ''}`}
+                                            onClick={() => setCurrentPage(num)}
+                                        >
+                                            {num}
+                                        </button>
+                                    )
+                                ))}
+
+                                <button 
+                                    className="tr-page-btn"
+                                    disabled={currentPage === totalPages}
+                                    onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                                >
+                                    {'>'}
+                                </button>
                             </div>
                         </div>
                     </div>

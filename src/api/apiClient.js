@@ -5,12 +5,6 @@ const BASE_URL = 'http://localhost:8080/api';
 
 /**
  * A central API client that handles authentication and encryption/decryption.
- * 
- * @param {string} endpoint - The API endpoint (e.g., '/dashboard/stats')
- * @param {object} options - Fetch options and custom configuration
- * @param {boolean} options.encryptReq - Set to true to encrypt the request body
- * @param {boolean} options.decryptRes - Set to true to decrypt the response body
- * @returns {Promise<any>} - The parsed response data
  */
 export const apiClient = async (endpoint, options = {}) => {
     const { 
@@ -18,34 +12,45 @@ export const apiClient = async (endpoint, options = {}) => {
         body, 
         encryptReq = false, 
         decryptRes = false, 
+        headers: customHeaders = {},
         ...customConfig 
     } = options;
     
-    // Set up default headers
-    const headers = {
+    // Set up headers
+    const mergedHeaders = {
+        'Accept': 'application/json',
         'Content-Type': 'application/json',
-        ...customConfig.headers,
+        ...customHeaders,
     };
 
-    // Automatically attach token if available
+    // Attach token from sessionStorage
     const token = sessionStorage.getItem('access_token');
     if (token) {
-        headers['Authorization'] = `Bearer ${token}`; 
+        mergedHeaders['Authorization'] = `Bearer ${token}`; 
+        console.log('Attaching Authorization header with token from sessionStorage');
+    } else {
+        console.warn('No access_token found in sessionStorage. Authorization header will be missing.');
+    }
+
+    // Standardize pass_key to lowercase as seen in the browser request
+    if (mergedHeaders['Pass_key']) {
+        mergedHeaders['pass_key'] = mergedHeaders['Pass_key'];
+        delete mergedHeaders['Pass_key'];
     }
 
     const config = {
         method,
-        headers,
+        headers: mergedHeaders,
         ...customConfig,
     };
 
     // Handle request body and encryption
     if (body) {
         if (encryptReq) {
-            const encryptedBodyHex = encryptBody(body);
-            // Most systems either expect plain text or { "data": "hex" }
-            // If the server complains, we might need to send just encryptedBodyHex
-            config.body = JSON.stringify({ data: encryptedBodyHex }); 
+            const encryptedData = encryptBody(body);
+            // The API expects this specific key for encrypted data
+            config.body = JSON.stringify({ RequestData: encryptedData }); 
+            console.log('Encrypted payload into RequestData');
         } else {
             config.body = JSON.stringify(body);
         }
@@ -53,37 +58,34 @@ export const apiClient = async (endpoint, options = {}) => {
 
     try {
         const fetchUrl = endpoint.startsWith('http') ? endpoint : `${BASE_URL}${endpoint}`;
+        console.log(`Making ${method} request to: ${fetchUrl}`, { headers: mergedHeaders });
+        
         const response = await fetch(fetchUrl, config);
         
-        // Parse the response
         let responseData;
-        const contentType = response.headers.get("content-type");
-        if (contentType && contentType.indexOf("application/json") !== -1) {
-             responseData = await response.json();
-             
-             // Handle decryption
-             if (decryptRes && responseData) {
-                 if (typeof responseData.data === 'string') {
-                     // If the 'data' property holds the encrypted string, decrypt it and replace.
-                     responseData.data = decryptResponse(responseData.data);
-                 } else if (typeof responseData.encryptedData === 'string') {
-                     responseData.data = decryptResponse(responseData.encryptedData);
-                 } else if (typeof responseData === 'string') {
-                     // If the entire JSON is just a string
-                     responseData = decryptResponse(responseData);
-                 }
-             }
-        } else {
-             const text = await response.text();
-             if (decryptRes && text) {
-                 responseData = decryptResponse(text);
-             } else {
-                 responseData = text;
-             }
+        const text = await response.text();
+
+        // Try to parse as JSON
+        try {
+            responseData = JSON.parse(text);
+        } catch (e) {
+            responseData = text;
+        }
+
+        // Handle decryption
+        if (decryptRes && responseData) {
+            if (typeof responseData === 'string') {
+                responseData = decryptResponse(responseData);
+            } else if (responseData.ResponseData) {
+                responseData = decryptResponse(responseData.ResponseData);
+            } else if (responseData.data && typeof responseData.data === 'string') {
+                responseData = decryptResponse(responseData.data);
+            }
         }
 
         if (!response.ok) {
-            throw new Error(responseData.message || `API error: ${response.status}`);
+            const msg = (responseData && responseData.message) ? responseData.message : `API error: ${response.status}`;
+            throw new Error(msg);
         }
 
         return responseData;

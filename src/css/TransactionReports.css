@@ -122,17 +122,26 @@
     width: 200px;
     outline: none;
     color: #333;
+    font-family: inherit;
 }
 
 .tr-date-input::placeholder {
     color: #bbb;
 }
 
+/* Fix for date input appearance */
+.tr-date-input::-webkit-calendar-picker-indicator {
+    filter: invert(0.5);
+    cursor: pointer;
+}
+
 .calendar-icon {
     position: absolute;
     right: 12px;
     pointer-events: none;
+    display: none; /* hidden if using native date picker icon */
 }
+
 
 /* ── TABLE CARD ── */
 .tr-table-card {
@@ -284,5 +293,12 @@
 
 .tr-page-btn.active {
     border-color: #A20E37;
-    color: #A20E37;
+    background: #A20E37;
+    color: #fff;
+}
+
+.tr-page-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    background: #f9f9f9;
 }

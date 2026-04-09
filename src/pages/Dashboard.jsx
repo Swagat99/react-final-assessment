@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { getUser, logout } from '../auth/authService'
-import { fetchVPAList } from '../api/vpaService'
+import { getUser, logout, startTokenRefresh } from '../auth/authService'
+import { fetchVPAList, fetchVPADetails, fetchCurrentLanguage, fetchLanguageList, generateQRBase64 } from '../api/vpaService'
 import pnbLogo from '../assets/pnb-logo.png'
+import profileImage from '../assets/profile-image.png'
 import '../css/Dashboard.css'
 
 const menuItems = [
@@ -61,6 +62,8 @@ const menuItems = [
 function Dashboard() {
     const [user, setUser] = useState(null)
     const [activeMenu, setActiveMenu] = useState('Dashboard')
+    const [vpaListObjects, setVpaListObjects] = useState([])
+    const [deviceDetails, setDeviceDetails] = useState(null)
     const [vpaList, setVpaList] = useState(['Pabitra.hota@pnb', '9283032322742bis@pnb', 'Pabitra@pnb'])
     const [isVpaDropdownOpen, setIsVpaDropdownOpen] = useState(false)
     const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false)
@@ -68,7 +71,10 @@ function Dashboard() {
     const [isProfileOverlayOpen, setIsProfileOverlayOpen] = useState(false)
     const [activeFilter, setActiveFilter] = useState('Today')
     const [selectedVpa, setSelectedVpa] = useState('')
-    const [activeVpa, setActiveVpa] = useState('Pabitra.hota@pnb')
+    const [activeVpa, setActiveVpa] = useState('')
+    const [isVpaSelectionModalOpen, setIsVpaSelectionModalOpen] = useState(false)
+    const [tempSelectedVpa, setTempSelectedVpa] = useState('')
+    const [isLoading, setIsLoading] = useState(true)
     const navigate = useNavigate()
 
     useEffect(() => {
@@ -77,19 +83,28 @@ function Dashboard() {
             navigate('/')
         } else {
             setUser(u)
-            const userName = u.user_name || u.preferred_username || u.mobile_number
-            if (userName) {
-                // Fetch VPAs when User is loaded
-                fetchVPAList(userName)
+            startTokenRefresh()
+            const mobile = u.user_name || u.preferred_username || u.mobile_number
+            if (mobile) {
+                setIsLoading(true)
+                fetchVPAList(mobile)
                     .then(res => {
+                        setIsLoading(false)
                         if (res && res.data && Array.isArray(res.data)) {
-                            const ids = res.data.map(item => item.vpa_id || item)
+                            setVpaListObjects(res.data)
+                            const ids = res.data.map(item => item.vpa_id)
                             if (ids.length > 0) {
                                 setVpaList(ids)
+                                // Automatically open modal if data exists
+                                setIsVpaSelectionModalOpen(true)
+                                setTempSelectedVpa(ids[0])
                             }
                         }
                     })
-                    .catch(err => console.error("Failed to fetch VPAs", err))
+                    .catch(err => {
+                        console.error("Failed to fetch VPAs", err)
+                        setIsLoading(false)
+                    })
             }
         }
     }, [navigate])
@@ -105,11 +120,68 @@ function Dashboard() {
         return () => document.removeEventListener('click', handleClickOutside)
     }, [])
 
-    if (!user) return (
-        <div style={{ padding: '80px', textAlign: 'center', color: '#A20E37' }}>
-            Loading...
+    if (!user || isLoading) return (
+        <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div style={{ textAlign: 'center', color: '#A20E37' }}>
+                <h2 style={{ marginBottom: '10px' }}>Loading Dashboard...</h2>
+                <div className="loader-spinner"></div>
+            </div>
         </div>
     )
+
+    const handleVpaProceed = () => {
+        setActiveVpa(tempSelectedVpa)
+        setIsVpaSelectionModalOpen(false)
+        sessionStorage.setItem('active_vpa', tempSelectedVpa)
+        fetchVPADetails(tempSelectedVpa)
+            .then(res => {
+                if (res && res.data) {
+                    const details = Array.isArray(res.data) ? res.data[0] : res.data
+                    setDeviceDetails(details)
+                    sessionStorage.setItem('device_details', JSON.stringify(details))
+
+                    // Pre-fetch current language using serial number
+                    if (details.serial_number) {
+                        fetchCurrentLanguage(details.serial_number)
+                            .then(langRes => {
+                                if (langRes && langRes.data) {
+                                    sessionStorage.setItem('current_language', langRes.data)
+                                }
+                            })
+                            .catch(err => console.error('Error pre-fetching current language:', err))
+                    }
+
+                    // Pre-fetch available language list
+                    fetchLanguageList()
+                        .then(listRes => {
+                            if (listRes && listRes.data && Array.isArray(listRes.data)) {
+                                sessionStorage.setItem('language_list', JSON.stringify(listRes.data))
+                            }
+                        })
+                        .catch(err => console.error('Error pre-fetching language list:', err))
+
+                    // Pre-fetch static QR code base64
+                    const merchantName = details.merchant_name || ''
+                    const qrString = `upi://pay?pa=${tempSelectedVpa}&pn=${encodeURIComponent(merchantName)}&mc=5411&tid=${details.serial_number || ''}`
+                    generateQRBase64(qrString)
+                        .then(qrRes => {
+                            if (qrRes && qrRes.base64Image) {
+                                sessionStorage.setItem('static_qr_base64', qrRes.base64Image)
+                            }
+                        })
+                        .catch(err => console.error('Error pre-fetching static QR:', err))
+                }
+            })
+            .catch(err => {
+                console.error("Failed to fetch VPA details", err)
+            })
+    }
+
+    const activeVpaObj = vpaListObjects.find(v => v.vpa_id === activeVpa)
+    let merchantAccountNumber = activeVpaObj?.merchant_account_no || ''
+    if (merchantAccountNumber.length > 4) {
+        merchantAccountNumber = 'X'.repeat(merchantAccountNumber.length - 4) + merchantAccountNumber.slice(-4)
+    }
 
     return (
         <div className="dashboard-wrapper">
@@ -129,6 +201,8 @@ function Dashboard() {
                                 if (item.label === 'Transaction Reports') navigate('/transaction-reports');
                                 else if (item.label === 'Dashboard') navigate('/dashboard');
                                 else if (item.label === 'QR Details') navigate('/qr-details');
+                                else if (item.label === 'Language Update') navigate('/language-update');
+                                else if (item.label === 'Help & Support') navigate('/help-support');
                             }}
                         >
                             <span className="sidebar-icon">{item.icon}</span>
@@ -150,14 +224,14 @@ function Dashboard() {
                             <line x1="4" y1="17" x2="20" y2="17" />
                         </svg>
                     </div>
-                    <div 
-                        className="navbar-user" 
+                    <div
+                        className="navbar-user"
                         onClick={(e) => { e.stopPropagation(); setIsProfileDropdownOpen(!isProfileDropdownOpen); }}
                     >
-                        <img 
-                            src="https://avatar.iran.liara.run/public/boy" 
-                            alt="Avatar" 
-                            className="user-img-avatar" 
+                        <img
+                            src={profileImage}
+                            alt="Avatar"
+                            className="user-img-avatar"
                         />
                         <span className="user-name">{user?.name || user?.preferred_username || 'User'}</span>
                         {isProfileDropdownOpen && (
@@ -177,8 +251,8 @@ function Dashboard() {
                     <div className="vpa-row">
                         <p className="vpa-text">
                             <span className="vpa-label">VPA ID : </span>
-                            <span 
-                                className="vpa-value-box" 
+                            <span
+                                className="vpa-value-box"
                                 onClick={(e) => { e.stopPropagation(); setIsVpaDropdownOpen(!isVpaDropdownOpen); setIsFilterDropdownOpen(false); setIsProfileDropdownOpen(false); }}
                             >
                                 <span className="vpa-value">{activeVpa}</span>
@@ -188,8 +262,8 @@ function Dashboard() {
                                 {isVpaDropdownOpen && (
                                     <div className="custom-dropdown-menu">
                                         {vpaList.map((item, idx) => (
-                                            <div 
-                                                key={idx} 
+                                            <div
+                                                key={idx}
                                                 className="dropdown-item"
                                                 onClick={(e) => { e.stopPropagation(); setActiveVpa(item); setIsVpaDropdownOpen(false); }}
                                             >
@@ -200,8 +274,8 @@ function Dashboard() {
                                 )}
                             </span>
                         </p>
-                        <div 
-                            className="filter-dropdown" 
+                        <div
+                            className="filter-dropdown"
                             onClick={(e) => { e.stopPropagation(); setIsFilterDropdownOpen(!isFilterDropdownOpen); setIsVpaDropdownOpen(false); setIsProfileDropdownOpen(false); }}
                         >
                             {activeFilter} <span className="filter-arrow">▼</span>
@@ -237,7 +311,7 @@ function Dashboard() {
                             </div>
                             <div className="stat-card-info">
                                 <span className="stat-label">Total No Of Transaction</span>
-                                <span className="stat-value">20.7K</span>
+                                <span className="stat-value">{activeVpa ? '20.7K' : '0'}</span>
                             </div>
                         </div>
                         <div className="stat-card">
@@ -250,13 +324,45 @@ function Dashboard() {
                             </div>
                             <div className="stat-card-info">
                                 <span className="stat-label">Total Amount</span>
-                                <span className="stat-value">76,000 cr</span>
+                                <span className="stat-value">{activeVpa ? '76,000 cr' : '0'}</span>
                             </div>
                         </div>
                     </div>
 
                 </div>
             </div>
+
+            {/* VPA SELECTION MODAL */}
+            {isVpaSelectionModalOpen && (
+                <div className="vpa-modal-overlay">
+                    <div className="vpa-modal">
+                        <div className="vpa-modal-header">
+                            <h3>Select VPA</h3>
+                        </div>
+                        <div className="vpa-modal-body">
+                            <p className="vpa-modal-subtitle">Select a VPA to Proceed</p>
+                            <div className="vpa-modal-list">
+                                {vpaList.map((vpa) => (
+                                    <div
+                                        key={vpa}
+                                        className={`vpa-modal-item ${tempSelectedVpa === vpa ? 'selected' : ''}`}
+                                        onClick={() => setTempSelectedVpa(vpa)}
+                                    >
+                                        <div className="vpa-radio-icon">
+                                            <div className="vpa-radio-dot" />
+                                        </div>
+                                        <span className="vpa-modal-label">{vpa}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                        <div className="vpa-modal-footer">
+                            <button className="vpa-modal-btn-cancel" onClick={() => logout()}>Cancel</button>
+                            <button className="vpa-modal-btn-proceed" onClick={handleVpaProceed}>Proceed</button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* PROFILE MODAL */}
             {isProfileOverlayOpen && (
@@ -275,7 +381,7 @@ function Dashboard() {
                                     </div>
                                     <div className="profile-row">
                                         <span className="profile-label">Phone</span>
-                                        <span className="profile-val">+91 9398239231</span>
+                                        <span className="profile-val">{user?.user_name || ''}</span>
                                     </div>
                                 </div>
                             </div>
@@ -283,16 +389,16 @@ function Dashboard() {
                             <div className="profile-card">
                                 <div className="profile-card-title">Device Information</div>
                                 <div className="profile-card-body">
-                                    <div className="profile-row"><span className="profile-label">Device Serial Number</span><span className="profile-val">456954659876857</span></div>
-                                    <div className="profile-row"><span className="profile-label">Linked Account Number</span><span className="profile-val">XXXXXX6857</span></div>
-                                    <div className="profile-row"><span className="profile-label">UPI ID</span><span className="profile-val">rudransh.panigrahi@pnb</span></div>
-                                    <div className="profile-row"><span className="profile-label">IFSC Code</span><span className="profile-val">PUNB028386</span></div>
-                                    <div className="profile-row"><span className="profile-label">Device Model Name</span><span className="profile-val">Morefun ET389</span></div>
-                                    <div className="profile-row"><span className="profile-label">Device Mobile Number</span><span className="profile-val">+91 9398239231</span></div>
-                                    <div className="profile-row"><span className="profile-label">Network Type</span><span className="profile-val">BSNL</span></div>
-                                    <div className="profile-row"><span className="profile-label">Device Status</span><span className="profile-val">Active</span></div>
-                                    <div className="profile-row"><span className="profile-label">Battery Percentage</span><span className="profile-val">60%</span></div>
-                                    <div className="profile-row"><span className="profile-label">Network Strength</span><span className="profile-val">Strong</span></div>
+                                    <div className="profile-row"><span className="profile-label">Device Serial Number</span><span className="profile-val">{deviceDetails?.serial_number || ''}</span></div>
+                                    <div className="profile-row"><span className="profile-label">Linked Account Number</span><span className="profile-val">{merchantAccountNumber === 'N/A' ? '' : merchantAccountNumber}</span></div>
+                                    <div className="profile-row"><span className="profile-label">UPI ID</span><span className="profile-val">{activeVpa || ''}</span></div>
+                                    <div className="profile-row"><span className="profile-label">IFSC Code</span><span className="profile-val">{deviceDetails?.ifsc || ''}</span></div>
+                                    <div className="profile-row"><span className="profile-label">Device Model Name</span><span className="profile-val">{deviceDetails?.device_model || ''}</span></div>
+                                    <div className="profile-row"><span className="profile-label">Device Mobile Number</span><span className="profile-val">{user?.user_name || ''}</span></div>
+                                    <div className="profile-row"><span className="profile-label">Network Type</span><span className="profile-val">{deviceDetails?.network_type || ''}</span></div>
+                                    <div className="profile-row"><span className="profile-label">Device Status</span><span className="profile-val">{deviceDetails?.device_status || ''}</span></div>
+                                    <div className="profile-row"><span className="profile-label">Battery Percentage</span><span className="profile-val">{deviceDetails?.device_status?.toLowerCase() === 'active' ? (deviceDetails?.battery_percentage || '') : ''}</span></div>
+                                    <div className="profile-row"><span className="profile-label">Network Strength</span><span className="profile-val">{deviceDetails?.device_status?.toLowerCase() === 'active' ? (deviceDetails?.network_strength || '') : ''}</span></div>
                                 </div>
                             </div>
                         </div>

@@ -315,10 +315,146 @@
 }
 
 .stat-value {
-    font-size: 28px;
+    font-size: 24px;
     font-weight: 700;
     color: #333;
-    letter-spacing: -0.5px;
+}
+
+/* ── VPA SELECTION MODAL ── */
+.vpa-modal-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(255, 255, 255, 0.7); /* Lighter dashed effect */
+    backdrop-filter: none; /* Removed blur entirely for maximum clarity */
+    z-index: 10001;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 300px; /* Shifted a tiny bit down from 270px */
+}
+
+.vpa-modal {
+    background: #fff;
+    width: 480px;
+    border-radius: 4px;
+    overflow: hidden;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.1);
+}
+
+.vpa-modal-header {
+    padding: 24px;
+    border-bottom: 1px solid #f0f0f0;
+}
+
+.vpa-modal-header h3 {
+    font-size: 16px;
+    font-weight: 600;
+    color: #333;
+}
+
+.vpa-modal-body {
+    padding: 24px;
+}
+
+.vpa-modal-subtitle {
+    font-size: 14px;
+    color: #666;
+    margin-bottom: 20px;
+}
+
+.vpa-modal-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.vpa-modal-item {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 16px;
+    border: 1px solid #f0f0f0;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.vpa-modal-item:hover {
+    background: #fbfbfb;
+}
+
+.vpa-modal-item.selected {
+    border-color: #ffffff;
+    background: #fcfcfc;
+}
+
+.vpa-modal-label {
+    font-size: 14px;
+    color: #333;
+}
+
+.vpa-modal-footer {
+    padding: 24px;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 32px;
+}
+
+.vpa-modal-btn-cancel {
+    background: none;
+    border: none;
+    color: #ff4d4f;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.vpa-modal-btn-proceed {
+    background: #A20E37;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    padding: 10px 32px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.vpa-modal-btn-proceed:hover {
+    background: #8e0c30;
+}
+
+/* ── CUSTOM RADIO ICON ── */
+.vpa-radio-icon {
+    width: 18px;
+    height: 18px;
+    border: 2px solid #ddd;
+    border-radius: 50%;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: border-color 0.2s;
+}
+
+.vpa-modal-item.selected .vpa-radio-icon {
+    border-color: #A20E37;
+}
+
+.vpa-radio-dot {
+    width: 10px;
+    height: 10px;
+    background: #A20E37;
+    border-radius: 50%;
+    opacity: 0;
+    transform: scale(0.5);
+    transition: all 0.2s;
+}
+
+.vpa-modal-item.selected .vpa-radio-dot {
+    opacity: 1;
+    transform: scale(1);
 }
 
 /* ── EMPTY AREA ── */
@@ -369,7 +505,7 @@
 }
 
 .profile-modal {
-    width: 540px;
+    width: 480px;
     max-height: 90vh;
     background: #fbfbfb;
     border-radius: 4px;
@@ -404,6 +540,12 @@
     display: flex;
     flex-direction: column;
     gap: 24px;
+    -ms-overflow-style: none;  /* IE and Edge */
+    scrollbar-width: none;  /* Firefox */
+}
+
+.profile-panel-content::-webkit-scrollbar {
+    display: none; /* Chrome, Safari and Opera */
 }
 
 .profile-card {
@@ -535,125 +677,4 @@
 }
 
 
-/* ── MODAL ── */
-.vpa-modal-overlay {
-    position: fixed;
-    top: 0; left: 0; right: 0; bottom: 0;
-    background: rgba(0,0,0,0.4);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 9999;
-}
-
-.vpa-modal {
-    background: #fff;
-    width: 480px;
-    border-radius: 8px;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.1);
-    display: flex;
-    flex-direction: column;
-}
-
-.vpa-modal-header {
-    padding: 20px 24px;
-    border-bottom: 1px solid #f0f0f0;
-}
-
-.vpa-modal-header h3 {
-    font-size: 16px;
-    font-weight: 600;
-    color: #111;
-}
-
-.vpa-modal-body {
-    padding: 24px;
-}
-
-.vpa-modal-body > p {
-    font-size: 14px;
-    color: #555;
-    margin-bottom: 16px;
-}
-
-.vpa-list {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.vpa-item {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 14px 16px;
-    border: 1px solid #e0e0e0;
-    border-radius: 6px;
-    cursor: pointer;
-    transition: border-color 0.2s;
-}
-
-.vpa-item:hover {
-    border-color: #bbb;
-}
-
-.vpa-item.selected {
-    border-color: #A20E37;
-    background: rgba(162, 14, 55, 0.02);
-}
-
-.vpa-radio {
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    border: 2px solid #ccc;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-}
-
-.vpa-item.selected .vpa-radio {
-    border-color: #A20E37;
-}
-
-.vpa-radio-inner {
-    width: 10px;
-    height: 10px;
-    background: #A20E37;
-    border-radius: 50%;
-}
-
-.vpa-item-text {
-    font-size: 14px;
-    color: #222;
-}
-
-.vpa-modal-footer {
-    padding: 16px 24px;
-    border-top: 1px solid #f0f0f0;
-    display: flex;
-    justify-content: flex-end;
-    gap: 16px;
-}
-
-.vpa-btn-cancel {
-    background: transparent;
-    border: none;
-    color: #A20E37;
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-    padding: 8px 16px;
-}
-
-.vpa-btn-proceed {
-    background: #A20E37;
-    color: #fff;
-    border: none;
-    border-radius: 4px;
-    padding: 10px 24px;
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-}
+
